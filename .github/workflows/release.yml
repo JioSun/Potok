@@ -1,0 +1,46 @@
+name: Release Potok
+on:
+  push:
+    branches: [main]
+    paths: ['src/**', '.github/workflows/release.yml', 'Release.ps1']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+concurrency:
+  group: potok-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'JioSun/Potok' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build and verify Windows package
+        shell: pwsh
+        run: ./Release.ps1
+      - name: Publish new stable version
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content ./release/version.txt -Raw).Trim()
+          $tag = "v$version"
+          $releases = gh release list --repo $env:GITHUB_REPOSITORY --limit 100 --exclude-drafts --exclude-pre-releases --json tagName
+          if ($LASTEXITCODE) { throw 'Could not list releases' }
+          foreach ($item in ($releases | ConvertFrom-Json)) {
+            if ($item.tagName -match '^v(\d+\.\d+\.\d+)$' -and [version]$Matches[1] -ge [version]$version) {
+              Write-Output "Version $tag already published or superseded"
+              exit 0
+            }
+          }
+          $existing = gh api "repos/$env:GITHUB_REPOSITORY/tags?per_page=100" --jq '.[].name'
+          if ($LASTEXITCODE) { throw 'Could not list tags' }
+          if ($existing -contains $tag) { throw 'Release tag already exists. Review it before publishing.' }
+          gh release create $tag "./release/$version/Potok.exe" "./release/$version/Potok.zip" "./release/$version/SHA256SUMS.txt" --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --latest --title "Поток $version" --notes "Windows 10/11 x64. Скачайте Potok.exe или архив с исходниками. Для запуска требуется .NET Framework 4.8."
+          if ($LASTEXITCODE) { throw 'Publishing failed' }
