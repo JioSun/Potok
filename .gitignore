@@ -1,0 +1,33 @@
+# Local builds and test artifacts
+*.exe
+*.dll
+*.pdb
+*.zip
+*.png
+*.mp4
+*.mp3
+*.raw
+src/check */
+[Bb]in/
+[Oo]bj/
+tools/
+.vs/
+.idea/
+*.user
+*.suo
+# Per-user settings, login and browser state
+*.sqlite*
+*.db*
+*.log
+settings.txt
+session*
+cookies*
+*.har
+*.pem
+.env*
+YouTube-Firefox/
+profiles/
+browser.txt
+YouTube-*/
+updates.json
+release/
