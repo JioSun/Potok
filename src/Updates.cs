@@ -17,17 +17,18 @@ using System.Windows.Threading;
 [assembly:AssemblyVersion("1.10.0.0")]
 [assembly:AssemblyFileVersion("1.10.0.0")]
 #else
-[assembly:AssemblyVersion("1.3.1.0")]
-[assembly:AssemblyFileVersion("1.3.1.0")]
+[assembly:AssemblyVersion("1.3.2.0")]
+[assembly:AssemblyFileVersion("1.3.2.0")]
 #endif
 namespace Potok {
 internal sealed class UpdateState {
-    public const string Current="1.3.1";
+    public const string Current="1.3.2";
     public const string Official="JioSun/Potok";
     public bool Auto {get;set;}
     public bool AutoInstall {get;set;}
     public bool Motion {get;set;}
     public string Repo {get;set;}
+    public string AppNotes {get;set;}
     public string AppTag {get;set;}
     public string YtTag {get;set;}
     public string Installed {get;set;}
@@ -77,17 +78,32 @@ internal sealed class UpdateState {
 #endif
     }
     sealed class Release {
+        public string body {get;set;}
         public string tag_name {get;set;}
         public bool draft {get;set;}
         public bool prerelease {get;set;}
     }
-    internal static async Task<string> Latest(HttpClient http,string repo) {
+    internal static string Notes(string body) {
+        if(String.IsNullOrWhiteSpace(body))return "";
+        var text=new System.Text.StringBuilder();
+        foreach(string raw in body.Split('\n')) {
+            string line=raw.Trim();
+            if(line.StartsWith("#") && line.Contains("Как обновиться"))break;
+            if(line.Length==0 || line.StartsWith("#") || line.StartsWith("Windows 10/11 x64."))continue;
+            if(line.StartsWith("- ") || line.StartsWith("* "))line="• "+line.Substring(2);
+            if(text.Length+line.Length>1400)break;
+            text.AppendLine(line);
+        }
+        return text.ToString().Trim();
+    }
+    internal static async Task<string> Latest(HttpClient http,string repo,Action<string> notes=null) {
         if(!Valid(repo) || repo=="") throw new ArgumentException();
         using(var response=await http.GetAsync("https://api.github.com/repos/"+repo+"/releases/latest").ConfigureAwait(false)) {
             response.EnsureSuccessStatusCode();
             string json=await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             var release=new JavaScriptSerializer().Deserialize<Release>(json);
             if(release==null || release.draft || release.prerelease || Number(release.tag_name)==null) throw new InvalidDataException();
+            if(notes!=null)notes(Notes(release.body));
             return release.tag_name;
         }
     }
@@ -122,7 +138,7 @@ internal sealed class UpdateState {
         ServicePointManager.SecurityProtocol|=SecurityProtocolType.Tls12;
         using(var client=new HttpClient {Timeout=TimeSpan.FromSeconds(10),MaxResponseContentBufferSize=2000000}) {
             client.DefaultRequestHeaders.UserAgent.ParseAdd("Potok-Windows/"+Current);
-            try {AppTag=Repo==""?LocalLatest(LocalFolder()):await Latest(client,Repo).ConfigureAwait(false);AppChecked=true;}
+            try {AppTag=Repo==""?LocalLatest(LocalFolder()):await Latest(client,Repo,n=>AppNotes=n).ConfigureAwait(false);AppChecked=true;}
             catch {Error="Не удалось проверить выпуски «Потока». ";}
             try {YtTag=await Latest(client,"yt-dlp/yt-dlp").ConfigureAwait(false);}
             catch {Error+="Нет ответа от GitHub для yt-dlp.";}
@@ -133,7 +149,12 @@ internal sealed class UpdateState {
 internal sealed partial class App {
     readonly UpdateState updates=UpdateState.Load();
     bool checking,upgrading,motionEnabled=true;
-    string applied,upgradeNote;
+    string applied,upgradeNote,verifiedDigest;
+    bool offerSave;
+    int appPercent=-1;
+    bool AppAvailable {get{return UpdateState.Newer(updates.AppTag,UpdateState.Current);}}
+    bool UpdateBusy {get{return checking || upgrading || installing!=null;}}
+    bool QueueBusy {get{return running || importing!=null || inserting || closing || items.Exists(i=>!i.Done);}}
     readonly CancellationTokenSource lifetime=new CancellationTokenSource();
     CancellationTokenSource installing;
     Item updateRetry;
@@ -167,10 +188,20 @@ internal sealed partial class App {
             if(value.StartsWith("https://github.com/",StringComparison.OrdinalIgnoreCase)) value=value.Substring(19);
             if(value=="") value=UpdateState.Official;
             if(!UpdateState.Valid(value)) {Info("Введите имя в формате владелец/проект или оставьте поле пустым.");return;}
-            upgradeNote=null;updates.Repo=repo.Text=value;updates.AppTag=null;updates.Checked=0;updates.Save();CheckUpdates(true);
+            upgradeNote=null;updates.AppNotes=null;offerSave=false;updates.Repo=repo.Text=value;updates.AppTag=null;updates.Checked=0;updates.Save();CheckUpdates(true);
         };
-        Btn("NewVersion").Click+=(s,e)=>Settings();
-        Btn("DownloadApp").Click+=(s,e)=>DownloadApp();
+        Btn("NewVersion").Click+=(s,e)=>{
+            Modal(true);Get<Grid>("UpdatePanel").Visibility=Visibility.Visible;
+            RenderQuickUpdate();Btn("CloseUpdate").Focus();
+            if(applied==null && !AppAvailable && !UpdateBusy)CheckUpdates(true);
+        };
+        Btn("CloseUpdate").Click+=(s,e)=>CloseQuickUpdate();
+        Btn("UpdateAction").Click+=(s,e)=>HandleUpdate();
+        Btn("DownloadApp").Click+=(s,e)=>HandleUpdate();
+        Btn("SaveUpdate").Click+=(s,e)=>DownloadApp();
+        window.PreviewKeyDown+=(s,e)=>{
+            if(e.Key==Key.Escape && Get<Grid>("UpdatePanel").IsVisible){e.Handled=true;CloseQuickUpdate();}
+        };
         Btn("OpenRelease").Click+=(s,e)=>{
             try {
                 string link="https://github.com/"+updates.Repo+"/releases/tag/"+updates.AppTag;
@@ -185,17 +216,86 @@ internal sealed partial class App {
         window.Closed+=(s,e)=>{lifetime.Cancel();updateTimer.Stop();};
         RenderUpdates();
     }
+    void CloseQuickUpdate() {
+        if(installing!=null){installing.Cancel();return;}
+        Get<Grid>("UpdatePanel").Visibility=Visibility.Collapsed;
+        Modal(false);url.Focus();
+    }
+    void RenderQuickUpdate() {
+        bool ready=applied!=null;
+        bool available=AppAvailable && updates.OfficialSource;
+        bool blocked=ready && QueueBusy;
+        bool checkingApp=checking && !upgrading;
+        var chip=Btn("NewVersion");
+        string icon=ready?"\uE73E":upgrading || checkingApp?"\uE895":available?"\uE896":"\uE72C";
+        Label("VersionIcon").Text=Label("UpdateIcon").Text=icon;
+        Label("VersionLabel").Text=ready?"Перезапуск":upgrading?(appPercent<0?"Установка…":appPercent+"%"):
+            checkingApp?"Проверяем…":available?"Обновить":"Проверить · "+UpdateState.Current;
+        chip.Background=ready?Art.Ink("087957"):available?Art.Ink("0967DD"):Art.Ink("A6FFFFFF");
+        chip.Foreground=ready || available?System.Windows.Media.Brushes.White:Art.Ink("154487");
+        chip.ToolTip="Поток "+UpdateState.Current+" · "+(ready?"Перезапустить для обновления":available?"Доступна версия "+updates.AppTag:"Проверить обновления");
+        Label("CurrentBuild").Text="Поток  "+UpdateState.Current;
+        bool failed=!updates.AppChecked && !String.IsNullOrEmpty(updates.Error);
+        Label("UpdateTitle").Text=ready?"Установлена версия "+applied:upgrading?"Устанавливаем "+updates.AppTag:
+            checkingApp?"Проверяем обновления…":AppAvailable?"Доступна версия "+updates.AppTag:
+            failed?"Не удалось проверить версию":updates.AppTag==null?"Проверка обновлений":"У вас последняя версия";
+        Label("UpdateDetail").Text=blocked?"Перезапуск станет доступен после завершения загрузок.":
+            ready?"Перезапустите «Поток», чтобы применить обновление. Настройки сохранятся.":
+            upgrading?upgradeNote:checkingApp?"Можно закрыть это окно. Проверка продолжится.":
+            !updates.OfficialSource?"Для установки в приложении выберите источник JioSun/Potok в настройках.":
+            upgradeNote??(available?"Установка в текущую папку. Файлы и настройки сохранятся.":
+            failed?"Проверьте соединение и повторите попытку.":Label("LastCheck").Text);
+        var bar=Get<ProgressBar>("UpdateProgress");
+        bar.Visibility=upgrading || checkingApp?Visibility.Visible:Visibility.Collapsed;
+        bar.IsIndeterminate=checkingApp || (upgrading && appPercent<0);
+        bar.Value=Math.Max(0,appPercent);
+        Label("UpdateNotes").Text=updates.AppNotes??"";
+        Get<ScrollViewer>("NotesBox").Visibility=!checkingApp && updates.OfficialSource &&
+            !String.IsNullOrWhiteSpace(updates.AppNotes)?Visibility.Visible:Visibility.Collapsed;
+        Label("UpdateComponent").Text=Label("YtUpdates").Text;
+        var action=Btn("UpdateAction");
+        action.Content=ready?"Перезапустить «Поток»":upgrading?"Устанавливаем…":checkingApp?"Проверяем…":
+            available?"Обновить до "+updates.AppTag:"Проверить ещё раз";
+        action.IsEnabled=!UpdateBusy && !blocked;
+        Btn("SaveUpdate").Visibility=offerSave && available && !ready && !UpdateBusy?Visibility.Visible:Visibility.Collapsed;
+    }
+    async void HandleUpdate() {
+        if(UpdateBusy)return;
+        if(applied!=null) {RestartUpdated();return;}
+        if(updates.OfficialSource && AppAvailable)await ApplyVersion(updates.AppTag);
+        else CheckUpdates(true);
+    }
+    internal static bool VerifiedFile(Stream file,string digest) {
+        using(var sha=System.Security.Cryptography.SHA256.Create())
+            return String.Equals("sha256:"+BitConverter.ToString(sha.ComputeHash(file)).Replace("-",""),digest,StringComparison.OrdinalIgnoreCase);
+    }
+    void RestartUpdated() {
+        if(applied==null || UpdateBusy || QueueBusy || !updates.OfficialSource)return;
+        string path=Assembly.GetExecutingAssembly().Location;
+        try {
+            Save();
+            using(var file=File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read)) {
+                if(!VerifiedFile(file,verifiedDigest))throw new InvalidDataException("Файл изменился после установки. Перезапуск отменён.");
+                using(var child=Process.Start(new ProcessStartInfo(path){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(path)})) {
+                    if(child==null)throw new IOException("Не удалось запустить новую версию.");
+                }
+            }
+        } catch(Exception ex) {
+            Log(Level.Error,"Не удалось перезапустить приложение","RESTART");Info(ex.Message);return;
+        }
+        window.Close();
+    }
     void RenderUpdates() {
         var u=updates;
-        bool appUpdate=UpdateState.Newer(u.AppTag,UpdateState.Current);
+        bool appUpdate=AppAvailable;
         bool ytUpdate=UpdateState.Newer(u.YtTag,u.Installed);
-        bool busy=checking || upgrading || installing!=null;
+        bool busy=UpdateBusy;
         Get<CheckBox>("AutoInstall").IsEnabled=!busy && u.Auto && u.OfficialSource;
         Get<CheckBox>("Automatic").IsEnabled=!busy;
         Label("UpgradeNote").Text=upgradeNote??"";
         Label("UpgradeNote").Visibility=upgradeNote==null?Visibility.Collapsed:Visibility.Visible;
         Label("AppVersion").Text="Поток  "+UpdateState.Current;
-        Label("AppUpdates").Text=appUpdate?"Доступна версия "+u.AppTag:
+        Label("AppUpdates").Text=applied!=null?"Установлена версия "+applied:appUpdate?"Доступна версия "+u.AppTag:
             "Поток · GitHub / "+u.Repo+(u.AppTag==null?"":" · "+u.AppTag);
         Label("YtUpdates").Text=tools.Yt==null?"yt-dlp не найден":u.Installed==null?"yt-dlp · версия ещё не определена":
             "yt-dlp  "+u.Installed+(ytUpdate?"   →   "+u.YtTag+"  ·  есть обновление":"");
@@ -204,36 +304,40 @@ internal sealed partial class App {
             (String.IsNullOrEmpty(u.Error)?"":"\n"+u.Error);
         Get<FrameworkElement>("Badge").Visibility=appUpdate || ytUpdate?Visibility.Visible:Visibility.Collapsed;
         Btn("Tools").ToolTip=appUpdate || ytUpdate?"Доступны обновления":"Настройки и обновления";
-        Btn("NewVersion").Visibility=appUpdate?Visibility.Visible:Visibility.Collapsed;
-        Btn("NewVersion").Content=applied==u.AppTag && u.AppTag!=null?"Обновлено":"Версия "+u.AppTag;
-        Btn("DownloadApp").Visibility=appUpdate && u.OfficialSource && u.AppTag!=applied?Visibility.Visible:Visibility.Collapsed;
-        Btn("DownloadApp").IsEnabled=!busy;
-        Btn("DownloadApp").Content="Скачать «Поток» "+u.AppTag;
-        Btn("OpenRelease").Visibility=appUpdate?Visibility.Visible:Visibility.Collapsed;
-        Btn("ApplyRepo").IsEnabled=Btn("CheckNow").IsEnabled=!busy;
+        RenderQuickUpdate();
+        Btn("DownloadApp").Visibility=(applied!=null || appUpdate && u.OfficialSource)?Visibility.Visible:Visibility.Collapsed;
+        Btn("DownloadApp").IsEnabled=!busy && (applied==null || !QueueBusy);
+        Btn("DownloadApp").Content=applied!=null?"Перезапустить «Поток»":upgrading?"Устанавливаем…":"Обновить до "+u.AppTag;
+        Btn("OpenRelease").Visibility=appUpdate && !u.OfficialSource?Visibility.Visible:Visibility.Collapsed;
+        Btn("ApplyRepo").IsEnabled=!busy && applied==null;
+        Btn("CheckNow").IsEnabled=!busy;
         Btn("Install").IsEnabled=installing!=null || !busy;
         Btn("Install").Content=installing!=null?"Отменить установку":updateRetry!=null?"Обновить yt-dlp и повторить":tools.Ready?"Обновить yt-dlp":"Установить недостающие компоненты";
         foreach(var i in items) i.UpdateAction();
         Label("Installed").Text="yt-dlp   "+(tools.Yt??"—")+"\nFFmpeg   "+(tools.Ffmpeg??"—")+"\nJavaScript   "+(tools.Js??"—");
     }
     async void CheckUpdates(bool force) {
-        if(checking || upgrading || installing!=null || (!force && !updates.Due(DateTime.UtcNow))) return;
+        if(UpdateBusy || (!force && !updates.Due(DateTime.UtcNow))) return;
         checking=true;RenderUpdates();Log(Level.Info,"Проверка обновлений");
         try {
             string exe=tools.Yt;
-            var result=new UpdateState{Repo=updates.Repo,AppTag=updates.AppTag,YtTag=updates.YtTag};
+            var result=new UpdateState{Repo=updates.Repo,AppTag=updates.AppTag,AppNotes=updates.AppNotes,YtTag=updates.YtTag};
             await Task.Run(()=>result.Check(exe));
+            if(result.AppTag!=updates.AppTag && applied==null){upgradeNote=null;offerSave=false;}
+            updates.AppNotes=result.AppNotes;updates.AppChecked=result.AppChecked;
             updates.AppTag=result.AppTag;updates.YtTag=result.YtTag;updates.Installed=result.Installed;
             updates.Checked=result.Checked;updates.Error=result.Error;updates.Save();
             if(!String.IsNullOrEmpty(result.Error))Log(Level.Error,result.Error,"CHECK_UPDATES");
             else Log(Level.Success,"Проверка обновлений завершена");
-            if(updates.CanInstall && result.AppChecked && !lifetime.IsCancellationRequested && applied!=updates.AppTag)
+            if(updates.CanInstall && result.AppChecked && !lifetime.IsCancellationRequested && applied==null)
                 await ApplyVersion(updates.AppTag);
         } catch {updates.Error="Не удалось выполнить проверку.";}
         finally {checking=false;RenderUpdates();}
     }
     async Task ApplyVersion(string tag) {
-        upgrading=true;
+        if(upgrading || applied!=null || !updates.OfficialSource || !UpdateState.Newer(tag,UpdateState.Current))return;
+        upgrading=true;offerSave=false;appPercent=-1;
+        ServicePointManager.SecurityProtocol|=SecurityProtocolType.Tls12;
         upgradeNote="Получаем «Поток» "+tag+"…";RenderUpdates();
         Log(Level.Info,upgradeNote);
         try {
@@ -242,18 +346,21 @@ internal sealed partial class App {
                 throw new IOException();
             using(var client=new HttpClient {Timeout=TimeSpan.FromMinutes(2)}) {
                 client.DefaultRequestHeaders.UserAgent.ParseAdd("Potok-Windows/"+UpdateState.Current);
-                await Components.Fetch(client,UpdateState.Official,"Potok.exe",new[]{Path.GetFileName(target)},
-                    new Progress<string>(t=>{if(upgrading) Label("UpgradeNote").Text=t;}),lifetime.Token,
-                    Path.GetDirectoryName(target),tag,true);
+                verifiedDigest=await Components.Fetch(client,UpdateState.Official,"Potok.exe",new[]{Path.GetFileName(target)},
+                    new Progress<string>(t=>{if(upgrading){upgradeNote=Label("UpgradeNote").Text=t;RenderQuickUpdate();}}),lifetime.Token,
+                    Path.GetDirectoryName(target),tag,true,new Progress<int>(p=>{if(upgrading){appPercent=p;RenderQuickUpdate();}}));
             }
             applied=tag;
-            upgradeNote="Установлена версия "+tag+". Она запустится при следующем открытии «Потока».";
-            Log(Level.Success,upgradeNote);
+            upgradeNote="Файл проверен. Новая версия также запустится при следующем открытии «Потока».";
+            Log(Level.Success,"Установлена версия "+tag);
         } catch(OperationCanceledException) {
             upgradeNote="Обновление прервано. Проверьте обновления ещё раз.";
             Log(Level.Warning,upgradeNote);
         } catch(Exception ex) {
-            upgradeNote="Автоустановка не удалась. Скачайте новую версию в отдельный файл.";
+            offerSave=ex is UnauthorizedAccessException || ex is IOException && !(ex is InvalidDataException);
+            upgradeNote=ex is InvalidDataException?"Проверка обновления не пройдена. Текущая версия сохранена.":
+                offerSave?"Не удалось заменить файл. Закройте другие копии «Потока» или сохраните обновление в другую папку.":
+                "Не удалось получить обновление. Проверьте соединение и повторите попытку.";
             Log(Level.Error,upgradeNote,ex is InvalidDataException?"UPDATE_VERIFY":ex is UnauthorizedAccessException?"UPDATE_ACCESS":"UPDATE_INSTALL");
         } finally {upgrading=false;RenderUpdates();}
     }
@@ -273,12 +380,12 @@ internal sealed partial class App {
     }
     async void DownloadApp() {
         string tag=updates.AppTag;
-        if(checking || upgrading || installing!=null || running || !updates.OfficialSource || !UpdateState.Newer(tag,UpdateState.Current)) return;
+        if(UpdateBusy || applied!=null || !updates.OfficialSource || !UpdateState.Newer(tag,UpdateState.Current)) return;
         var dialog=new Microsoft.Win32.SaveFileDialog {
             Title="Сохранить новую версию «Потока»",FileName="Potok-"+tag+".exe",
             Filter="Приложение Windows (*.exe)|*.exe",DefaultExt=".exe",OverwritePrompt=true
         };
-        if(dialog.ShowDialog(window)!=true) return;
+        if(dialog.ShowDialog(window)!=true || UpdateBusy || applied!=null || tag!=updates.AppTag) return;
         string target=dialog.FileName;
         if(!target.EndsWith(".exe",StringComparison.OrdinalIgnoreCase) ||
            String.Equals(target,Assembly.GetExecutingAssembly().Location,StringComparison.OrdinalIgnoreCase)) {
@@ -286,7 +393,7 @@ internal sealed partial class App {
         }
         var cts=installing=new CancellationTokenSource();
         RenderUpdates();
-        var note=Label("InstallNote");
+        var note=Label("UpdateDetail");
         var progress=new Progress<string>(text=>{if(installing==cts)note.Text=text;});
         try {
             ServicePointManager.SecurityProtocol|=SecurityProtocolType.Tls12;
@@ -300,7 +407,7 @@ internal sealed partial class App {
         } catch(Exception ex) {
             if(!cts.IsCancellationRequested) Log(Level.Error,"Не удалось скачать выпуск","UPDATE_DOWNLOAD");
             note.Text=cts.IsCancellationRequested?"Загрузка отменена.":"Не удалось получить обновление. "+ex.GetBaseException().Message;
-        } finally {installing=null;cts.Dispose();RenderUpdates();}
+        } finally {upgradeNote=note.Text;installing=null;cts.Dispose();RenderUpdates();}
     }
     async void InstallComponents() {
         if(installing!=null){installing.Cancel();return;}

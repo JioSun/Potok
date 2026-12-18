@@ -22,7 +22,13 @@ internal sealed partial class App {
         Log(Level.Warning,"Загрузка №3 · отменена");
         Log(Level.Success,"Загрузка №4 · MP4 · сохранено");
     }
-    internal void TestVersion(string tag) {updates.AppTag=tag;RenderUpdates();}
+    internal void TestVersion(string tag,bool pending=false,bool active=false,int percent=-1) {
+        updates.AppTag=tag;updates.AppChecked=true;updates.AutoInstall=false;
+        updates.AppNotes=UpdateState.Notes("### Что изменилось\n\n- Проверяйте версию прямо в главном окне.\n- Устанавливайте обновления без перехода в браузер.\n\n### Как обновиться\nИнструкция");
+        applied=pending?tag:null;running=active;upgrading=percent>=0;appPercent=percent;
+        upgradeNote=upgrading?"Загрузка Potok.exe   "+percent+"%":null;
+        RenderUpdates();
+    }
     internal void TestUpdate(string tag) {
         updates.Installed="2026.07.04";updates.YtTag=tag;RenderUpdates();
     }
@@ -32,6 +38,7 @@ internal static class Check {
     sealed class FakeRelease : HttpMessageHandler {
         public bool corrupt=false,appRelease=false;
         public string releaseTag="v1.10.0";
+        public bool preview;
         readonly byte[] content;
         public FakeRelease() {
             using (var buffer=new MemoryStream()) {
@@ -47,7 +54,7 @@ internal static class Check {
                 using(var sha=SHA256.Create()) {
                     string hash=BitConverter.ToString(sha.ComputeHash(data)).Replace("-","");
                     var asset=new {name=appRelease?"Potok.exe":"tool-essentials_build.zip",size=data.Length,digest="sha256:"+(corrupt?"0":hash),browser_download_url=appRelease?"https://github.com/JioSun/Potok/releases/download/"+releaseTag+"/Potok.exe":"https://github.com/test/repo/releases/download/1/tool.zip"};
-                    response.Content=new StringContent(new JavaScriptSerializer().Serialize(new{assets=new[]{asset},tag_name="v1.10.0"}));
+                    response.Content=new StringContent(new JavaScriptSerializer().Serialize(new{assets=new[]{asset},tag_name=releaseTag,prerelease=preview,body="- Поток"}));
                 }
             } else response.Content=new ByteArrayContent(data);
             return Task.FromResult(response);
@@ -95,7 +102,14 @@ internal static class Check {
             fake.corrupt=false;fake.releaseTag="v1.11.0";bad=false;
             try{install();}catch(InvalidDataException){bad=true;}
             Assert(bad && File.ReadAllBytes(testPath).SequenceEqual(File.ReadAllBytes("Potok.exe")),"reject wrong executable version");
-            fake.releaseTag="v1.10.0";install();
+            fake.releaseTag="v1.10.0";fake.preview=true;bad=false;
+            try{install();}catch(InvalidDataException){bad=true;}
+            Assert(bad && File.ReadAllBytes(testPath).SequenceEqual(File.ReadAllBytes("Potok.exe")),"reject prerelease in manual update");
+            fake.preview=false;
+            string digest=Components.Fetch(client,UpdateState.Official,"Potok.exe",new[]{"PotokTest.exe"},
+                new Progress<string>(),CancellationToken.None,temp,fake.releaseTag,true).GetAwaiter().GetResult();
+            using(var file=File.OpenRead(testPath))Assert(App.VerifiedFile(file,digest),"restart verifies installed binary");
+            using(var file=new MemoryStream(new byte[]{1,2}))Assert(!App.VerifiedFile(file,digest),"refuse restart after binary changes");
             Assert(File.ReadAllBytes(testPath).SequenceEqual(File.ReadAllBytes(typeof(Check).Assembly.Location)),"replace with verified newer build");
             state.Auto=true;state.AppTag="v1.10.0";
             Assert(state.CanInstall,"official update eligible");
@@ -177,10 +191,31 @@ internal static class Check {
             Assert(((FrameworkElement)app.window.FindName("LogGlyph")).Visibility==Visibility.Collapsed,"compact toolbar on narrow screens");
             accountTitle.Text=accountText;
             news.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var popup=(Grid)app.window.FindName("UpdatePanel");
+            var updateAction=(Button)app.window.FindName("UpdateAction");
+            Assert(popup.Visibility==Visibility.Visible && ((Grid)app.window.FindName("Preferences")).Visibility==Visibility.Collapsed,"direct toolbar update without settings");
+            Assert(updateAction.Content.ToString().Contains("Обновить") && ((Button)app.window.FindName("OpenRelease")).Visibility==Visibility.Collapsed,"in-app update when automatic install disabled");
+            Assert(((TextBlock)app.window.FindName("UpdateNotes")).Text.Contains("•") && !((TextBlock)app.window.FindName("UpdateNotes")).Text.Contains("Инструкция"),"plain text release highlights");
+            Render(app,"update.png",700,625);
+            app.TestVersion("v1.10.0",false,false,62);
+            Assert(!updateAction.IsEnabled && ((ProgressBar)app.window.FindName("UpdateProgress")).Value==62,"show progress and guard duplicate installs");
+            Render(app,"progress.png",610,554);
+            app.TestVersion("v1.10.0",true,true);
+            Assert(!updateAction.IsEnabled && ((TextBlock)app.window.FindName("UpdateDetail")).Text.Contains("загрузок"),"prevent restart while queue is busy");
+            ((Button)app.window.FindName("CloseUpdate")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(news.IsEnabled,"can reopen update panel while downloading");
+            news.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            app.TestVersion("v1.10.0",true);
+            Assert(updateAction.IsEnabled && updateAction.Content.ToString().Contains("Перезапустить"),"offer restart only after install");
+            Render(app,"restart.png",610,554);
+            ((Button)app.window.FindName("CloseUpdate")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(popup.Visibility==Visibility.Collapsed && ((Grid)app.window.FindName("Root")).IsEnabled,"defer restart and return to app");
+            app.TestVersion("v1.10.0");
+            ((Button)app.window.FindName("Tools")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Render(app,"settings.png",816,754);
             ((Button)app.window.FindName("DoneSettings")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             app.TestVersion(UpdateState.Current);
-            Assert(news.Visibility==Visibility.Collapsed,"hide current release");
+            Assert(news.Visibility==Visibility.Visible && ((TextBlock)app.window.FindName("VersionLabel")).Text.Contains(UpdateState.Current),"version check always available on main window");
             var box=(TextBox)app.window.FindName("Url");
             var glyph=(TextBlock)app.window.FindName("LinkIcon");
             box.Text="https://youtube.com.fake.com/watch?v=BaW_jenozKc";

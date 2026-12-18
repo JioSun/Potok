@@ -170,7 +170,8 @@ internal sealed partial class App {
         Label("Count").Text=items.Count.ToString();
         Get<StackPanel>("Empty").Visibility=items.Count==0?Visibility.Visible:Visibility.Collapsed;
         Btn("Clear").Visibility=items.Any(i=>i.Done)?Visibility.Visible:Visibility.Collapsed;
-        Btn("NewVersion").IsEnabled=Btn("Tools").IsEnabled=!running;
+        Btn("Tools").IsEnabled=!running;
+        if(Get<Grid>("UpdatePanel").Visibility==Visibility.Visible) RenderQuickUpdate();
         Btn("StopAll").Visibility=items.Count(i=>!i.Done)>1?Visibility.Visible:Visibility.Collapsed;
     }
     internal class Item {

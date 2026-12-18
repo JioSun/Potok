@@ -138,7 +138,12 @@
      <Button Name="CloseWindow" Style="{StaticResource Dot}" Background="#FF605B" AutomationProperties.Name="Закрыть" ToolTip="Закрыть"><Path Data="M0,0 L6,6 M6,0 L0,6" Stroke="#5D1313" StrokeThickness="1.5"/></Button>
      <Button Name="Minimize" Style="{StaticResource Dot}" Background="#FFBD44" AutomationProperties.Name="Свернуть" ToolTip="Свернуть"><Path Data="M0,1 H8" Stroke="#713800" StrokeThickness="1.5"/></Button>
      <Button Name="Maximize" Style="{StaticResource Dot}" Background="#28CA46" AutomationProperties.Name="Развернуть или восстановить" ToolTip="Развернуть или восстановить"><Path Data="M0,0 H6 L0,6Z M8,8 H2 L8,2Z" Fill="#004F11"/></Button>
-     <Button Name="NewVersion" Height="30" Visibility="Collapsed" Padding="10,0" Margin="10,0,0,0" Background="{StaticResource Blue}" Foreground="White" FontSize="12" MaxWidth="146" ToolTip="Открыть обновления «Потока»"/>
+     <Button Name="NewVersion" Width="140" Height="33" Padding="10,0" Margin="9,0,0,0" FontSize="12" MaxWidth="149" ToolTip="Проверить обновления" AutomationProperties.Name="Проверить обновления">
+      <StackPanel Orientation="Horizontal">
+       <TextBlock Name="VersionIcon" FontFamily="Segoe MDL2 Assets" FontSize="14" Text="&#xE72C;" VerticalAlignment="Center" Margin="0,0,6,0"/>
+       <TextBlock Name="VersionLabel" Width="98" Text="Обновления" VerticalAlignment="Center" TextAlignment="Center"/>
+      </StackPanel>
+     </Button>
     </StackPanel>
     <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Orientation="Horizontal" IsHitTestVisible="False">
      <Path Stroke="#1C427B" StrokeThickness="2.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Data="M0,3 L7,10 17,0 M0,10 L7,17 17,7" VerticalAlignment="Center"/>
@@ -294,6 +299,35 @@
    </ScrollViewer>
   </Border>
  </Grid>
+ <Grid Name="UpdatePanel" Visibility="Collapsed" Background="#6011254A" KeyboardNavigation.TabNavigation="Cycle">
+  <Border CornerRadius="28" Width="450" VerticalAlignment="Center" BorderBrush="White" BorderThickness="1" Background="#F8F5F9FF" Margin="0,12" Padding="24,21">
+   <StackPanel>
+    <DockPanel>
+     <Button Name="CloseUpdate" DockPanel.Dock="Right" Width="32" Height="32" VerticalAlignment="Top" ToolTip="Закрыть" AutomationProperties.Name="Закрыть обновления" Padding="9"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE711;"/></Button>
+     <Border Width="43" Height="43" CornerRadius="14" Background="{StaticResource Blue}" Margin="0,0,13,0">
+      <TextBlock Name="UpdateIcon" FontFamily="Segoe MDL2 Assets" FontSize="21" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+     </Border>
+     <StackPanel VerticalAlignment="Center">
+      <TextBlock Text="Обновления" FontSize="21" FontWeight="SemiBold"/>
+      <TextBlock Name="CurrentBuild" FontSize="13" Foreground="{StaticResource Muted}"/>
+     </StackPanel>
+    </DockPanel>
+    <Border CornerRadius="17" BorderBrush="White" BorderThickness="1" Background="#CAFFFFFF" Margin="0,18,0,15" Padding="15">
+     <StackPanel>
+      <TextBlock Name="UpdateTitle" TextWrapping="Wrap" FontWeight="SemiBold" FontSize="16"/>
+      <TextBlock Name="UpdateDetail" TextWrapping="Wrap" FontSize="13" Foreground="{StaticResource Muted}" Margin="0,5,0,0"/>
+      <ProgressBar Name="UpdateProgress" Height="5" Margin="0,12,0,2" Maximum="100" BorderThickness="0" Background="#DCE9FB" Foreground="#1178F9" Visibility="Collapsed"/>
+      <ScrollViewer Name="NotesBox" MaxHeight="123" Margin="0,10,0,0" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+       <TextBlock Name="UpdateNotes" TextWrapping="Wrap" FontSize="13" LineHeight="19" Foreground="#2E476B"/>
+      </ScrollViewer>
+     </StackPanel>
+    </Border>
+    <TextBlock Name="UpdateComponent" Foreground="{StaticResource Muted}" TextWrapping="Wrap" FontSize="12" Margin="2,0,0,14"/>
+    <Button Name="UpdateAction" Height="43" Background="{StaticResource Blue}" Foreground="White" FontSize="14"/>
+    <Button Name="SaveUpdate" Content="Сохранить в другую папку" Margin="0,7,0,0" Style="{StaticResource LinkButton}" Visibility="Collapsed"/>
+   </StackPanel>
+  </Border>
+ </Grid>
  <Grid Name="Preferences" Visibility="Collapsed" Background="#6011254A" KeyboardNavigation.TabNavigation="Cycle">
   <Border CornerRadius="28" Width="506" BorderBrush="White" BorderThickness="1.2" Background="#EFF4F8FF" VerticalAlignment="Center" Margin="0,10" Padding="24,19">
    <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
@@ -314,7 +348,7 @@
        <TextBlock Name="AppUpdates" Margin="0,7,0,0" TextWrapping="Wrap" FontSize="13" Foreground="{StaticResource Muted}"/>
        <TextBlock Name="UpgradeNote" TextWrapping="Wrap" FontSize="13" Margin="0,6,0,0" Foreground="#0C5B9B"/>
        <Button Name="DownloadApp" HorizontalAlignment="Left" Visibility="Collapsed" Margin="0,9,0,2" Padding="14,8" Background="{StaticResource Blue}" Foreground="White"/>
-       <Button Name="OpenRelease" Content="Открыть выпуск" HorizontalAlignment="Left" Visibility="Collapsed" Style="{StaticResource LinkButton}"/>
+       <Button Name="OpenRelease" Content="Открыть сторонний выпуск в браузере" HorizontalAlignment="Left" Visibility="Collapsed" Style="{StaticResource LinkButton}"/>
        <TextBlock Name="YtUpdates" TextWrapping="Wrap" FontSize="13" Margin="0,6,0,0" FontWeight="SemiBold"/>
        <TextBlock Name="LastCheck" FontSize="12" Margin="0,6,0,0" TextWrapping="Wrap" Foreground="{StaticResource Muted}"/>
        <Expander Name="RepoPanel" Header="Источник обновлений «Потока»" Margin="0,12,0,0" FontSize="13">

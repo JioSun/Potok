@@ -46,7 +46,12 @@ internal sealed class Components {
         return result;
     }
 
-    sealed class Release { public Asset[] assets {get;set;} }
+    sealed class Release {
+        public Asset[] assets {get;set;}
+        public string tag_name {get;set;}
+        public bool prerelease {get;set;}
+        public bool draft {get;set;}
+    }
     sealed class Asset {
         public string name {get;set;}
         public string browser_download_url {get;set;}
@@ -64,7 +69,7 @@ internal sealed class Components {
         }
     }
 
-    internal static async Task Fetch(HttpClient http,string repo,string suffix,string[] files,IProgress<string> progress,CancellationToken token,string destination=null,string appTag=null,bool replaceApp=false) {
+    internal static async Task<string> Fetch(HttpClient http,string repo,string suffix,string[] files,IProgress<string> progress,CancellationToken token,string destination=null,string appTag=null,bool replaceApp=false,IProgress<int> percent=null) {
         destination=destination??Bin;
         progress.Report("Проверяем выпуск "+files[0]+"…");
         if(replaceApp && appTag==null)throw new InvalidDataException();
@@ -75,6 +80,8 @@ internal sealed class Components {
         using (var res=await http.GetAsync("https://api.github.com/repos/"+repo+"/releases/"+endpoint,token).ConfigureAwait(false)) {
             res.EnsureSuccessStatusCode();
             var release=new JavaScriptSerializer().Deserialize<Release>(await res.Content.ReadAsStringAsync().ConfigureAwait(false));
+            if(appTag!=null && (release==null || release.tag_name!=appTag || release.draft || release.prerelease))
+                throw new InvalidDataException("Требуется стабильный выпуск выбранной версии.");
             asset=release.assets.FirstOrDefault(x=>suffix.StartsWith("-") ? x.name.EndsWith(suffix,StringComparison.Ordinal) : x.name==suffix);
         }
         if (asset==null || asset.size<=0 || asset.size>400000000 || String.IsNullOrEmpty(asset.digest) ||
@@ -97,7 +104,7 @@ internal sealed class Components {
                         dest.Write(data,0,n);
                         if (dest.Length>asset.size) throw new InvalidDataException("Превышен размер файла.");
                         long pct=100L*dest.Length/asset.size;
-                        if (last!=pct) { progress.Report("Загрузка "+files[0]+"   "+pct+"%"); last=pct; }
+                        if (last!=pct) { if(percent!=null)percent.Report((int)pct);progress.Report("Загрузка "+files[0]+"   "+pct+"%"); last=pct; }
                     }
                     if (dest.Length!=asset.size) throw new InvalidDataException("Файл загрузился не полностью.");
                 }
@@ -131,7 +138,10 @@ internal sealed class Components {
                 } else if (File.Exists(to)) File.Replace(from,to,null);
                 else File.Move(from,to);
             }
-        } finally { Directory.Delete(stage,true); }
+            return asset.digest;
+        } finally {
+            try {Directory.Delete(stage,true);} catch(IOException){} catch(UnauthorizedAccessException){}
+        }
     }
 }
 }
