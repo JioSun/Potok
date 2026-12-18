@@ -73,6 +73,11 @@ internal sealed partial class App {
             if (audio) audioChoice=quality.SelectedIndex; else videoChoice=quality.SelectedIndex;
         };
         ShowPath();
+        Btn("OpenFolder").Click+=(s,e)=>{
+            if(!Directory.Exists(folder)) {Info("Папка недоступна. Выберите другую папку для загрузок.");return;}
+            try {Process.Start(new ProcessStartInfo(folder){UseShellExecute=true,Verb="open"});}
+            catch(Exception ex) {Info("Не удалось открыть папку.\n"+ex.Message);}
+        };
         Btn("Browse").Click+=(s,e)=>{
             try {
                 string path=FolderPicker.Choose(new WindowInteropHelper(window).Handle,folder);
@@ -129,7 +134,11 @@ internal sealed partial class App {
         Label("Warning").Visibility=message==null?Visibility.Collapsed:Visibility.Visible;
         StyleEntry();
     }
-    void ShowPath() { Label("Folder").Text=folder; Label("Folder").ToolTip=folder; }
+    void ShowPath() {
+        string name=Path.GetFileName(folder.TrimEnd('\\','/'));
+        Label("Folder").Text=String.IsNullOrEmpty(name)?folder:name;
+        Btn("OpenFolder").ToolTip="Открыть папку\n"+folder;
+    }
     void Save() {
 #if !TEST
         try {
@@ -171,6 +180,7 @@ internal sealed partial class App {
         public bool Done, Started;
         public readonly Border Card;
         readonly TextBlock title,status,icon;
+        readonly Border badge;
         readonly Button action;
         readonly ProgressBar bar;
         readonly App app;
@@ -179,9 +189,11 @@ internal sealed partial class App {
         public Item(App owner,Request request) {
             app=owner; Req=request;Number=++app.sequence;
             var grid=new DockPanel();
-            Card=new Border{Background=Art.Ink("8AFFFFFF"),BorderBrush=Art.Ink("95FFFFFF"),BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(19),Padding=new Thickness(16,12,16,12),Child=grid,Margin=new Thickness(0,0,0,8)};
+            Card=new Border{Background=Art.Ink("C4FFFFFF"),BorderBrush=Art.Ink("95FFFFFF"),BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(19),Padding=new Thickness(16,12,16,12),Child=grid,Margin=new Thickness(0,0,0,8)};
             icon=new TextBlock{Text=Req.Audio?"\uE8D6":"\uE714",Foreground=Art.Ink("0667E6"),FontFamily=new FontFamily("Segoe MDL2 Assets"),FontSize=18,VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Center};
-            grid.Children.Add(new Border{Width=42,Height=42,Margin=new Thickness(0,0,14,0),CornerRadius=new CornerRadius(11),Background=Art.Ink("A6E5F0FF"),Child=icon});
+            badge=new Border{Width=42,Height=42,Margin=new Thickness(0,0,14,0),CornerRadius=new CornerRadius(11),Background=Art.Ink(Req.Audio?"EFE6FF":"E1EEFF"),Child=icon};
+            if(Req.Audio)icon.Foreground=Art.Ink("7843C8");
+            grid.Children.Add(badge);
             action=new Button{Content="Отменить",VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(14,0,0,0)};
             action.Click+=(s,e)=>Act();
             DockPanel.SetDock(action,Dock.Right);grid.Children.Add(action);
@@ -193,7 +205,10 @@ internal sealed partial class App {
         }
         public void Show(Update u) {
             if (u.Title!=null) {title.Text=Req.Prefix+u.Title;title.ToolTip=u.Title;}
-            if (u.Text!=null) {status.Text=Req.Label+"    ·    "+u.Text;status.ToolTip=status.Text;}
+            if (u.Text!=null) {
+                status.Text=u.Percent>=0?u.Text:Req.Label+"   ·   "+u.Text;
+                status.ToolTip=u.Percent>=0?Req.Label+"   ·   "+u.Text:status.Text;
+            }
             bar.IsIndeterminate=u.Percent<0;
             if(u.Percent>=0) bar.Value=Math.Min(100,u.Percent);
         }
@@ -210,12 +225,15 @@ internal sealed partial class App {
                 title.Text=Path.GetFileName(file);title.ToolTip=file;
                 icon.Text="\uE73E";action.Content="В папке";
                 status.Text=Req.Label+"    ·    Скачано";
-                status.Foreground=Art.Ink("0667E6");status.ToolTip=file;
+                badge.Background=Art.Ink("D8F7EA");
+                icon.Foreground=status.Foreground=Art.Ink("007354");status.ToolTip=file;
             } else {
                 action.Content=needsLogin?"Войти и повторить":"Повторить";
                 if(needsLogin) {action.Background=Art.Ink("0667E6"); action.Foreground=Brushes.White;}
                 icon.Text=error!=null?"\uE7BA":"\uE711";
                 status.Text=error!=null?error.Split('\n')[0]:"Отменено";
+                badge.Background=Art.Ink(error!=null?"FFE7E6":"E9EDF5");
+                if(error==null) icon.Foreground=Art.Ink("566680");
                 if (error!=null) {
                     icon.Foreground=status.Foreground=Art.Ink("A52522");
                     status.Cursor=Cursors.Hand;

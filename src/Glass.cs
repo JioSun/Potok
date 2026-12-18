@@ -52,6 +52,7 @@ internal sealed partial class App {
             Get<DockPanel>("Hero").Margin=new Thickness(2,0,0,small?12:21);
             Get<Border>("Logo").Width=Get<Border>("Logo").Height=small?38:49;
             Label("Headline").FontSize=small || narrow?23:30;
+            Get<FrameworkElement>("LogGlyph").Visibility=narrow?Visibility.Collapsed:Visibility.Visible;
             Get<Grid>("Options").Margin=new Thickness(0,small?10:19,0,0);
             Get<DockPanel>("Destination").Margin=small?new Thickness(5,7,0,8):new Thickness(5,15,0,16);
             Get<DockPanel>("ListArea").Margin=small?new Thickness(15,6,15,6):new Thickness(23,14,23,14);

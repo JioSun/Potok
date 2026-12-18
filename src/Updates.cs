@@ -17,12 +17,12 @@ using System.Windows.Threading;
 [assembly:AssemblyVersion("1.10.0.0")]
 [assembly:AssemblyFileVersion("1.10.0.0")]
 #else
-[assembly:AssemblyVersion("1.3.0.0")]
-[assembly:AssemblyFileVersion("1.3.0.0")]
+[assembly:AssemblyVersion("1.3.1.0")]
+[assembly:AssemblyFileVersion("1.3.1.0")]
 #endif
 namespace Potok {
 internal sealed class UpdateState {
-    public const string Current="1.3.0";
+    public const string Current="1.3.1";
     public const string Official="JioSun/Potok";
     public bool Auto {get;set;}
     public bool AutoInstall {get;set;}

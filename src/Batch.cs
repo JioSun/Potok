@@ -140,6 +140,10 @@ internal sealed partial class App {
     }
     void UpdateAction() {
         var link=SourceLink.Read(url.Text);
+        var glyph=Label("LinkIcon");
+        glyph.Text=link==null?"\uE71B":"\uE73E";
+        glyph.Foreground=Art.Ink(link==null?"506794":"007354");
+        glyph.ToolTip=link==null?null:link.Id==null?"Распознана ссылка на плейлист":"Распознана ссылка на видео";
         Label("Action").Text=link!=null && link.Id==null?"Загрузить плейлист":audio?"Скачать аудио":"Скачать видео";
     }
     void Add() {
